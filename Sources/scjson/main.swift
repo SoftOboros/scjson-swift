@@ -17,7 +17,7 @@ import SCJSONKit
 struct SCJSON: ParsableCommand {
     static var configuration = CommandConfiguration(
         abstract: "SCXML <-> scjson converter and validator",
-        subcommands: [Json.self, Xml.self, Validate.self]
+        subcommands: [Json.self, Xml.self, Validate.self, Pptx.self]
     )
 
     /**

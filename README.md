@@ -10,7 +10,7 @@ This directory contains the Swift implementation of **scjson**. The package expo
 swift build -c release
 ```
 
-After building, the `scjson` executable will be available in `.build/release`.
+After building, the `scjson-swift` executable will be available in `.build/release`.
 
 ## Library Usage
 
@@ -67,6 +67,21 @@ scjson json path/to/machine.scxml
 scjson xml path/to/machine.scjson
 scjson validate path/to/dir -r
 ```
+
+## PowerPoint Interchange
+
+The CLI exports editable tables, bubble charts, or both views. Each deck carries the canonical chart and the layout baseline.
+
+```bash
+scjson-swift pptx export chart.scjson --view tabular -o chart-table.pptx
+scjson-swift pptx export chart.scjson --view bubble -o chart-bubble.pptx
+scjson-swift pptx export chart.scjson --view both -o chart.pptx --baseline-out chart-baseline.json
+scjson-swift pptx import chart.pptx -o chart-recovered.scjson --review review.json
+```
+
+Review proposed edits before applying them with repeatable `--accept ID` options or `--accept-all`. Framed bubble slides support authored position, line and cubic control point, outgoing label, and paired tag edits. Tables support authored coordinate cells and table placement. Changes to chart-derived text stay in review. A copied fragment without its attached baseline requires the matching `--baseline`, `--current`, and `--select` object identities.
+
+PPTX support uses zlib. Install the zlib development headers (`zlib1g-dev` on Ubuntu) before building the CLI.
 
 ## Repository Guide
 

@@ -11,6 +11,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.2.2")
     ],
     targets: [
+        .systemLibrary(name: "CZlib", pkgConfig: "zlib", providers: [.apt(["zlib1g-dev"]), .brew(["zlib"])]),
         .target(
             name: "SCJSONKit",
             dependencies: []
@@ -19,6 +20,7 @@ let package = Package(
             name: "scjson",
             dependencies: [
                 "SCJSONKit",
+                "CZlib",
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ]
         ),
