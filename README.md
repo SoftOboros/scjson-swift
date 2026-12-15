@@ -68,6 +68,16 @@ scjson xml path/to/machine.scjson
 scjson validate path/to/dir -r
 ```
 
+## Converter behavior
+
+Mixed state, region and action sequences use `state_order`, `region_order` and `execution_order`. Each token consumes the next matching child. An invalid explicit order fails conversion. A missing list uses the legacy grouping. Recover lost interleaving by importing the original SCXML.
+
+Comments become `help_text` entries on their owners, including embedded charts. Export places the entries before the owning element. Exact formatting and original comment positions can change. Comments inside data, scripts and opaque extensions do not become chart documentation.
+
+XInclude directives are preserved without reading their targets. The converter stores expanded names in `other_element`, preserves directive order and reconstructs the namespace of each fallback element. Prefix spellings may change. The format does not record where an include appeared relative to other structural child kinds.
+
+Omitting a send delay leaves it absent. Explicit strings, including `"0s"`, survive conversion. The generated `SendProps.delay` is optional. Older files with defaulted zero delays need the original XML to distinguish them from authored zeros.
+
 ## PowerPoint Interchange
 
 The CLI exports editable tables, bubble charts, or both views. Each deck carries the canonical chart and the layout baseline.

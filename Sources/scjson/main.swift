@@ -210,63 +210,25 @@ extension SCJSON {
 
 // MARK: - XML tree builder
 
-private enum ScxmlElements {
+enum ScxmlElements {
     static let structuralFields = [
-        "state", "parallel", "final", "history", "transition", "onentry", "onexit",
-        "invoke", "datamodel", "data", "initial", "script", "log", "assign", "send",
+        "initial", "onentry", "onexit", "transition", "history", "state", "parallel", "final",
+        "invoke", "datamodel", "data", "script", "log", "assign", "send",
         "cancel", "param", "raise", "foreach"
     ]
 
-    static let knownTags: Set<String> = [
-        "scxml", "state", "parallel", "final", "history", "transition", "onentry",
-        "onexit", "invoke", "datamodel", "data", "initial", "script", "log", "assign",
-        "send", "cancel", "param", "raise", "foreach", "if", "elseif", "else",
-        "donedata", "finalize", "content"
-    ]
-}
-
-private class XMLTreeBuilder: NSObject, XMLParserDelegate {
-    class Node {
-        var tag: String
-        var attributes: [String: String]
-        var children: [Node] = []
-        var text: String = ""
-        init(tag: String, attributes: [String: String]) {
-            self.tag = tag; self.attributes = attributes
-        }
-    }
-    var stack: [Node] = []
-    var root: Node?
-
-    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String : String] = [:]) {
-        var attrs = attributeDict
-        for k in attributeDict.keys where k.hasPrefix("xmlns:") { attrs.removeValue(forKey: k) }
-        let node = Node(tag: (qName ?? elementName), attributes: attrs)
-        stack.append(node)
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        guard let cur = stack.last else { return }
-        cur.text += string
-    }
-
-    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-        guard let node = stack.popLast() else { return }
-        if let parent = stack.last {
-            parent.children.append(node)
-        } else {
-            self.root = node
-        }
-    }
+    static let knownTags = Set(structuralFields + [
+        "scxml", "if", "elseif", "else", "donedata", "finalize", "content"
+    ])
 }
 
 // MARK: - Converters
 
 private func convertAnyElement(_ node: XMLTreeBuilder.Node) -> [String: Any] {
-    var obj: [String: Any] = ["qname": node.tag]
-    let text = node.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    obj["text"] = text
-    let attrs = node.attributes.filter { !$0.key.hasPrefix("xmlns") }
+    var obj: [String: Any] = ["qname": node.expandedName]
+    obj["text"] = node.text
+    if !node.tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { obj["tail"] = node.tail }
+    let attrs = node.attributes
     if !attrs.isEmpty { obj["attributes"] = attrs }
     if !node.children.isEmpty {
         obj["children"] = node.children.map { convertAnyElement($0) }
@@ -275,20 +237,29 @@ private func convertAnyElement(_ node: XMLTreeBuilder.Node) -> [String: Any] {
 }
 
 private func convertElement(_ node: XMLTreeBuilder.Node) throws -> [String: Any] {
-    let tag = localTag(node.tag)
-    if !ScxmlElements.knownTags.contains(tag) {
-        return convertAnyElement(node)
+    guard node.typed else { return convertAnyElement(node) }
+    let tag = node.tag
+    var obj: JSONObject = ["tag": tag]
+    if !node.help.isEmpty { obj["help_text"] = node.help }
+    let kinds = node.children.map { $0.typed ? $0.tag : "other_element" }
+    try ChildOrder.validateBranches(kinds, owner: tag)
+    if let field = ChildOrder.field(for: tag) {
+        let tokens = zip(kinds, node.children).compactMap { kind, child -> String? in
+            guard field.includes(kind) else { return nil }
+            if child.typed { return kind }
+            let name = child.expandedName
+            return name.hasPrefix("{") ? name : "{}" + name
+        }
+        if Set(tokens).count > 1 { obj[field.rawValue] = tokens }
     }
-    var obj: [String: Any] = [:]
-    obj["tag"] = tag
     // Attributes
     for (k, v) in node.attributes {
-        let key = remapAttributeKey(k)
+        let key = k == "initial" && tag == "scxml" ? "initial" : remapAttributeKey(k)
         if key == "datamodel_attribute" {
             obj[key] = v
         } else if key == "version", let d = Double(v) {
             obj[key] = d
-        } else if key == "initial_attribute" {
+        } else if key == "initial_attribute" || key == "initial" {
             let parts = v.split { $0 == " " || $0 == "\t" || $0 == "\n" }.map(String.init)
             obj[key] = parts
         } else if key == "target" {
@@ -303,15 +274,19 @@ private func convertElement(_ node: XMLTreeBuilder.Node) throws -> [String: Any]
 
     // Children: lift structural fields and special shapes
     var content: [Any] = []
-    if !text.isEmpty { content.append(text) }
+    if !text.isEmpty && ["script", "data", "content", "assign"].contains(tag) { content.append(text) }
     var lifted: [String: [[String: Any]]] = [:]
     for child in node.children {
+        if !child.typed && !["data", "script", "content", "assign"].contains(tag) {
+            lifted["other_element", default: []].append(convertAnyElement(child))
+            continue
+        }
         let converted = try convertElement(child)
         if let childTag = converted["tag"] as? String {
             // if/elseif/else/donedata/finalize; assign nested scxml
             if tag == "if" && childTag == "elseif" {
-                var arr = (obj["elseif"] as? [[String: Any]]) ?? []
-                arr.append(converted); obj["elseif"] = arr; continue
+                lifted["elseif", default: []].append(converted.filter { $0.key != "tag" })
+                continue
             }
             if childTag == "content" {
                 if tag == "send" {
@@ -341,7 +316,7 @@ private func convertElement(_ node: XMLTreeBuilder.Node) throws -> [String: Any]
                 obj["donedata"] = arr
                 continue
             }
-            if childTag == "finalize" { obj["finalize"] = converted; continue }
+            if childTag == "finalize" { lifted["finalize", default: []].append(converted); continue }
             if tag == "assign" && childTag == "scxml" {
                 var minimal = converted
                 if minimal["datamodel_attribute"] == nil { minimal["datamodel_attribute"] = "null" }
@@ -353,7 +328,7 @@ private func convertElement(_ node: XMLTreeBuilder.Node) throws -> [String: Any]
                 continue
             }
             if childTag == "else" {
-                if converted.keys.count <= 1 { obj["else_value"] = NSNull() } else { obj["else_value"] = converted }
+                obj["else_value"] = converted.filter { $0.key != "tag" }
                 continue
             }
             if ScxmlElements.structuralFields.contains(childTag) {
@@ -385,6 +360,8 @@ private func convertElement(_ node: XMLTreeBuilder.Node) throws -> [String: Any]
             obj["content"] = content
         }
     }
+    // Retain the historical object shape for one marker.
+    if let markers = lifted["elseif"], markers.count == 1 { obj["elseif"] = markers[0] }
     // Canonical single-transition dict under initial/history
     if tag == "initial", let arr = obj["transition"] as? [[String: Any]], arr.count == 1 { obj["transition"] = arr[0] }
     if tag == "history", let arr = obj["transition"] as? [[String: Any]], arr.count == 1 { obj["transition"] = arr[0] }
@@ -434,6 +411,7 @@ private func xmlFromJSONObject(_ obj: [String: Any], element tag: String) throws
     // Attributes
     for (kAny, vAny) in obj {
         let k = kAny
+        if k == "help_text" || ChildOrder(rawValue: k) != nil || k == "other_element" { continue }
         if k == "tag" || k == "content" || (ScxmlElements.structuralFields.contains(k) && !(tag == "scxml" && k == "initial")) { continue }
         let outKey: String
         switch k {
@@ -456,26 +434,14 @@ private func xmlFromJSONObject(_ obj: [String: Any], element tag: String) throws
         }
     }
     var children: [String] = []
-    func appendChildren(_ value: Any?, element childTag: String) throws {
-        guard let value else { return }
-        let items = (value as? [Any]) ?? [value]
-        for item in items {
-            if let child = item as? [String: Any] {
-                if child["qname"] != nil {
-                    children.append(xmlFromAnyElement(child))
-                } else {
-                    children.append(try xmlFromJSONObject(child, element: childTag))
-                }
-            } else if childTag == "else", item is NSNull {
-                children.append("<else/>")
-            }
+    let fields = ScxmlElements.structuralFields + ["donedata", "if", "elseif", "else", "finalize", "other_element"]
+    for (name, child) in try ChildOrder.children(of: obj, owner: tag, fields: fields) {
+        if child["qname"] != nil {
+            children.append(try xmlFromAnyElement(child))
+        } else {
+            children.append(try xmlFromJSONObject(child, element: name))
         }
     }
-    for childTag in ScxmlElements.structuralFields {
-        let key = childTag == "raise" ? "raise_value" : childTag
-        try appendChildren(obj[key], element: childTag)
-    }
-    try appendChildren(obj["donedata"], element: "donedata")
     if let payload = obj["content"] {
         let items = (payload as? [Any]) ?? [payload]
         for item in items {
@@ -483,17 +449,15 @@ private func xmlFromJSONObject(_ obj: [String: Any], element tag: String) throws
                 children.append(escapeXML(text))
             } else if let child = item as? [String: Any] {
                 let inferred = ["send", "invoke", "donedata"].contains(tag) ? "content" : "scxml"
-                try appendChildren(child, element: child["tag"] as? String ?? inferred)
+                if child["qname"] != nil {
+                    children.append(try xmlFromAnyElement(child))
+                } else {
+                    children.append(try xmlFromJSONObject(child, element: child["tag"] as? String ?? inferred))
+                }
             }
         }
     }
-    try appendChildren(obj["if_value"], element: "if")
-    try appendChildren(obj["elseif"], element: "elseif")
-    try appendChildren(obj["else_value"], element: "else")
-    try appendChildren(obj["finalize"], element: "finalize")
-    // Emit element
-    var xml = "<\(tag)"
-    for (k, v) in attrs { xml += " \(k)=\"\(escapeXML(v))\"" }
+    var xml = try documentation(obj) + "<\(tag)" + attributeXML(attrs)
     if children.isEmpty {
         xml += "/>"
     } else {
@@ -502,58 +466,64 @@ private func xmlFromJSONObject(_ obj: [String: Any], element tag: String) throws
     return xml
 }
 
-private func xmlFromAnyElement(_ obj: [String: Any]) -> String {
-    guard let qname = obj["qname"] as? String else { return "" }
-    var attrs: [(String, String)] = []
-    if let attrDict = obj["attributes"] as? [String: Any] {
-        for (k, v) in attrDict {
-            if let s = v as? String {
-                attrs.append((k, s))
-            } else if let n = v as? NSNumber {
-                attrs.append((k, n.stringValue))
+/// Decode a Clark name. Unqualified attributes never inherit a default namespace.
+private func expandedParts(_ name: String) throws -> (String, String) {
+    if name.hasPrefix("{"), let end = name.firstIndex(of: "}") {
+        let local = String(name[name.index(after: end)...])
+        guard !local.isEmpty else { throw conversionError("Missing local name") }
+        return (String(name[name.index(after: name.startIndex)..<end]), local)
+    }
+    guard !name.isEmpty, !name.contains("{") else { throw conversionError("Invalid name \(name)") }
+    return ("", name)
+}
+
+private func attributeXML(_ attributes: [(String, String)]) throws -> String {
+    var result = ""
+    var prefixes: [String: String] = [:]
+    for (key, value) in attributes.sorted(by: { $0.0 < $1.0 }) {
+        let (uri, local) = try expandedParts(key)
+        var name = local
+        if !uri.isEmpty {
+            if uri == "http://www.w3.org/XML/1998/namespace" {
+                name = "xml:" + local
+            } else {
+                if prefixes[uri] == nil {
+                    let prefix = "attr\(prefixes.count)"
+                    prefixes[uri] = prefix
+                    result += " xmlns:\(prefix)=\"\(escapeXML(uri))\""
+                }
+                if let prefix = prefixes[uri] { name = "\(prefix):\(local)" }
             }
         }
-    } else if let attrDict = obj["attributes"] as? [String: String] {
-        for (k, v) in attrDict { attrs.append((k, v)) }
+        result += " \(name)=\"\(escapeXML(value))\""
     }
-    var body: [String] = []
-    if let text = obj["text"] as? String, !text.isEmpty {
-        body.append(escapeXML(text))
-    }
-    if let children = obj["children"] as? [Any] {
-        for child in children {
-            if let childDict = child as? [String: Any] {
-                body.append(xmlFromAnyElement(childDict))
-            } else if let s = child as? String {
-                body.append(escapeXML(s))
-            }
+    return result
+}
+
+private func xmlFromAnyElement(_ obj: JSONObject) throws -> String {
+    guard let qname = obj["qname"] as? String else { throw conversionError("Missing extension qname") }
+    let (uri, local) = try expandedParts(qname)
+    // Scope the default namespace to this node. Nested fallback elements can
+    // switch back to SCXML or to no namespace without inheriting the include URI.
+    var attributes = [(String, String)]()
+    if let values = obj["attributes"] as? JSONObject {
+        for (key, value) in values {
+            if let text = value as? String { attributes.append((key, text)) }
+            else if let number = value as? NSNumber { attributes.append((key, number.stringValue)) }
         }
     }
-    var xml = "<\(qname)"
-    let hasNamespaceAttr = attrs.contains { $0.0 == "xmlns" || $0.0.hasPrefix("xmlns:") }
-    if !hasNamespaceAttr && !qname.contains(":") && !qname.contains("{") {
-        attrs.append(("xmlns", ""))
+    if !attributes.contains(where: { $0.0 == "xmlns" }) { attributes.append(("xmlns", uri)) }
+    var body = escapeXML(obj["text"] as? String ?? "")
+    for item in obj["children"] as? [Any] ?? [] {
+        if let child = item as? JSONObject { body += try xmlFromAnyElement(child) }
+        else if let text = item as? String { body += escapeXML(text) }
     }
-    for (k, v) in attrs {
-        xml += " \(k)=\"\(escapeXML(v))\""
-    }
-    if body.isEmpty {
-        xml += "/>"
-    } else {
-        xml += ">" + body.joined() + "</\(qname)>"
-    }
-    if let tail = obj["tail"] as? String, !tail.isEmpty {
-        xml += escapeXML(tail)
-    }
-    return xml
+    let start = "<\(local)" + (try attributeXML(attributes))
+    let element = body.isEmpty ? start + "/>" : start + ">" + body + "</\(local)>"
+    return element + escapeXML(obj["tail"] as? String ?? "")
 }
 
 // MARK: - Helpers
-
-private func localTag(_ qname: String) -> String {
-    if let idx = qname.lastIndex(of: ":") { return String(qname[qname.index(after: idx)...]) }
-    return qname
-}
 
 private func remapAttributeKey(_ key: String) -> String {
     switch key {
