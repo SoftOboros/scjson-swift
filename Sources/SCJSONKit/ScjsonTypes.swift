@@ -77,7 +77,7 @@ public extension ScjsonCodable {
 
 // MARK: - Enumerations
 
-/// The assign type that allows for precise manipulation of the datamodel location.  Types are: replacechildren (default), firstchild, lastchild, previoussibling, nextsibling, replace, delete, addattribute
+/// The assign type that allows for precise manipulation of the datamodel     location.      Types are:     replacechildren (default),     firstchild, lastchild,     previoussibling, nextsibling,     replace, delete,     addattribute
 public enum AssignTypeDatatypeProps: String, Codable, CaseIterable {
     case replacechildren = "replacechildren"
     case firstchild = "firstchild"
@@ -110,7 +110,7 @@ public enum BooleanDatatypeProps: String, Codable, CaseIterable {
     public static let defaultValue: BooleanDatatypeProps = .`true`
 }
 
-/// Describes the processor execution mode for this document, being either "lax" or "strict".
+/// Describes the processor execution mode for this document, being either "lax" or     "strict".
 public enum ExmodeDatatypeProps: String, Codable, CaseIterable {
     case lax = "lax"
     case strict = "strict"
@@ -1753,7 +1753,7 @@ public struct SendProps: ScjsonCodable, Equatable {
     /// Idlocation
     public var idlocation: String?
     /// Delay
-    public var delay: String
+    public var delay: String?
     /// Delayexpr
     public var delayexpr: String?
     /// Namelist
@@ -1776,7 +1776,7 @@ public struct SendProps: ScjsonCodable, Equatable {
         typeexpr: String? = nil,
         id: String? = nil,
         idlocation: String? = nil,
-        delay: String = "0s",
+        delay: String? = nil,
         delayexpr: String? = nil,
         namelist: String? = nil,
         otherAttributes: JSONDictionary = [:],
@@ -1832,7 +1832,7 @@ public struct SendProps: ScjsonCodable, Equatable {
         typeexpr = try fields.decodeIfPresent(String.self, forKey: .typeexpr)
         id = try fields.decodeIfPresent(String.self, forKey: .id)
         idlocation = try fields.decodeIfPresent(String.self, forKey: .idlocation)
-        delay = try fields.decodeIfPresent(String.self, forKey: .delay) ?? "0s"
+        delay = try fields.decodeIfPresent(String.self, forKey: .delay)
         delayexpr = try fields.decodeIfPresent(String.self, forKey: .delayexpr)
         namelist = try fields.decodeIfPresent(String.self, forKey: .namelist)
         otherAttributes = try fields.decodeIfPresent(JSONDictionary.self, forKey: .otherAttributes) ?? [:]

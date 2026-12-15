@@ -370,7 +370,6 @@ private func convertElement(_ node: XMLTreeBuilder.Node) throws -> [String: Any]
     }
     if tag == "send" {
         if obj["type_value"] == nil { obj["type_value"] = "scxml" }
-        if obj["delay"] == nil { obj["delay"] = "0s" }
     }
     // Merge lifted and content
     for (k, v) in lifted { obj[k] = v }
