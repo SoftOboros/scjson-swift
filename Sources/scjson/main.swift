@@ -420,6 +420,9 @@ private func xmlFromJSONObject(_ obj: [String: Any], element tag: String) throws
         case "type_value": outKey = "type"
         default: outKey = k
         }
+        if outKey == "type", tag == "send" || tag == "invoke", vAny as? String == "scxml" {
+            continue
+        }
         if outKey == "target" || outKey == "initial" {
             if let arr = vAny as? [Any] {
                 let items = arr.compactMap { $0 as? String }

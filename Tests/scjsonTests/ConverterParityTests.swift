@@ -52,6 +52,26 @@ final class ConverterParityTests: XCTestCase {
         return try XCTUnwrap(children.indices.contains(index) ? children[index] : nil, key)
     }
 
+    func testDefaultProcessorAliasIsOmittedOnlyForTypedActions() throws {
+        let source = """
+        <scxml xmlns="\(ns)" xmlns:f="urn:foreign"><state>
+          <onentry><send type="scxml"/><send typeexpr="p"/><send type="x-host"/>
+            <assign location="v" type="replacechildren"/><f:send type="scxml"/></onentry>
+          <invoke type="scxml"/><invoke typeexpr="q"/><invoke type="urn:processor"/>
+        </state></scxml>
+        """
+        let json = try SCJSON.xmlToJson(source)
+        let state = try child(decode(json), "state")
+        XCTAssertEqual(try child(child(state, "onentry"), "send", 1)["type_value"] as? String, "scxml")
+        XCTAssertEqual(try child(state, "invoke", 1)["type_value"] as? String, "scxml")
+        let xml = try SCJSON.jsonToXml(json)
+        XCTAssertEqual(xml.components(separatedBy: #" type="scxml""#).count - 1, 1)
+        for attr in [#"typeexpr="p""#, #"typeexpr="q""#, #"type="x-host""#,
+                     #"type="urn:processor""#, #"type="replacechildren""#, #"xmlns="urn:foreign""#] {
+            XCTAssertTrue(xml.contains(attr), xml)
+        }
+    }
+
     func testMixedOrdersPreserveOccurrencesAndBranches() throws {
         let source = """
         <scxml xmlns="\(ns)">
